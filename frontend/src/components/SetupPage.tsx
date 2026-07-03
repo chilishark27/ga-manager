@@ -10,7 +10,7 @@ export default function SetupPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
-  const [validation, setValidation] = useState<{ ga_valid?: boolean; python_valid?: boolean; python_version?: string; bridge_valid?: boolean; message?: string } | null>(null);
+  const [validation, setValidation] = useState<{ ga_root_valid?: boolean; python_valid?: boolean; python_version?: string; bridge_valid?: boolean; message?: string } | null>(null);
   const { setConfigured } = useStore();
   const { lang } = useI18n();
 
@@ -28,7 +28,10 @@ export default function SetupPage() {
       .finally(() => setDetecting(false));
     fetch('/api/config/app')
       .then(res => res.ok ? res.json() : {})
-      .then((data: any) => { if (data.python_path) setPythonPath(data.python_path); })
+      .then((data: any) => {
+        if (data.ga_root) setGaPath(data.ga_root);
+        if (data.python_path) setPythonPath(data.python_path);
+      })
       .catch(() => {});
   }, []);
 
@@ -48,7 +51,7 @@ export default function SetupPage() {
       });
       const data = await res.json();
       setValidation(data);
-      if (!data.ga_valid) {
+      if (!data.ga_root_valid) {
         setError(lang === 'zh' ? `路径无效: ${path} 中未找到 agentmain.py` : `Invalid path: agentmain.py not found in ${path}`);
       } else if (!data.python_valid) {
         setError(lang === 'zh' ? 'Python 不可用，请配置正确的 Python 可执行文件路径（不是目录）' : 'Python not available. Configure the full path to python executable (not directory)');
@@ -164,9 +167,9 @@ export default function SetupPage() {
           {/* Validation Results */}
           {validation && (
             <div className="setup-validation">
-              <div className={`setup-check ${validation.ga_valid ? 'ok' : 'fail'}`}>
-                <span className="check-icon">{validation.ga_valid ? '✓' : '✗'}</span>
-                <span>{isZh ? 'GA 项目路径' : 'GA project path'}: {validation.ga_valid ? (isZh ? '有效' : 'valid') : (isZh ? '无效' : 'invalid')}</span>
+              <div className={`setup-check ${validation.ga_root_valid ? 'ok' : 'fail'}`}>
+                <span className="check-icon">{validation.ga_root_valid ? '✓' : '✗'}</span>
+                <span>{isZh ? 'GA 项目路径' : 'GA project path'}: {validation.ga_root_valid ? (isZh ? '有效' : 'valid') : (isZh ? '无效' : 'invalid')}</span>
               </div>
               <div className={`setup-check ${validation.python_valid ? 'ok' : 'fail'}`}>
                 <span className="check-icon">{validation.python_valid ? '✓' : '✗'}</span>
