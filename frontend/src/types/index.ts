@@ -20,6 +20,7 @@ export interface Instance {
   ga_root?: string;
   project_dir?: string;
   reflect_script?: string;
+  budget_max_tokens?: number;
 }
 
 export interface ChatMessage {

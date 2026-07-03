@@ -18,6 +18,7 @@ function RightPanel() {
     showToast, fetchTokenStats, tokenStats,
     fetchADBDevices, adbDevices, fetchScreenshots, screenshots,
     saveSop, createSop, deleteSop,
+    setBudget, costStats, fetchCosts,
   } = useStore();
   const { t } = useI18n();
 
@@ -29,6 +30,7 @@ function RightPanel() {
   const [cmdInput, setCmdInput] = useState('');
   const [fwdTarget, setFwdTarget] = useState('');
   const [fwdMsg, setFwdMsg] = useState('');
+  const [budgetInput, setBudgetInput] = useState('');
   const [localSops, setLocalSops] = useState<{name:string,type:string,size:number}[]>([]);
   const [activeSection, setActiveSection] = useState<Section>('resources');
   const [sopViewer, setSopViewer] = useState<{name:string,content:string,type:string}|null>(null);
@@ -281,10 +283,10 @@ function RightPanel() {
             </div>
           )}
 
-          {/* Token Statistics */}
+          {/* Token Statistics - Enhanced */}
           {tokenStats && (
             <div className="rp-card" style={{ marginTop: '8px' }}>
-              <h5 style={{ marginBottom: '8px' }}>Tokens Stats</h5>
+              <h5 style={{ marginBottom: '8px' }}>Tokens & Cost</h5>
               <div className="token-stats-grid">
                 <div className="token-stat-item">
                   <span className="token-stat-label">Input</span>
@@ -296,15 +298,51 @@ function RightPanel() {
                 </div>
                 <div className="token-stat-item">
                   <span className="token-stat-label">Cache Hit</span>
-                  <span className="token-stat-value">{(tokenStats.cache_hit_rate || 0).toFixed(1)}%</span>
+                  <span className="token-stat-value" style={{ color: (tokenStats.cache_hit_rate || 0) > 50 ? 'var(--green)' : 'var(--yellow)' }}>{(tokenStats.cache_hit_rate || 0).toFixed(1)}%</span>
                 </div>
                 <div className="token-stat-item">
                   <span className="token-stat-label">Turns</span>
                   <span className="token-stat-value">{tokenStats.total_turns || 0}</span>
                 </div>
               </div>
+
+              {/* Cost Estimation */}
+              {(() => {
+                const inputCost = (tokenStats.input_tokens || 0) / 1_000_000 * 3;  // ~$3/M input
+                const outputCost = (tokenStats.output_tokens || 0) / 1_000_000 * 15; // ~$15/M output
+                const totalCost = inputCost + outputCost;
+                const budget = inst?.budget_max_tokens || 0;
+                const totalTokens = (tokenStats.input_tokens || 0) + (tokenStats.output_tokens || 0);
+                const budgetUsed = budget > 0 ? Math.min(100, (totalTokens / budget) * 100) : 0;
+                return (
+                  <div style={{ marginTop: '8px' }}>
+                    <div className="token-stats-grid" style={{ marginBottom: '6px' }}>
+                      <div className="token-stat-item">
+                        <span className="token-stat-label">Est. Cost</span>
+                        <span className="token-stat-value" style={{ color: totalCost > 1 ? 'var(--red)' : 'var(--fg1)' }}>${totalCost.toFixed(3)}</span>
+                      </div>
+                      <div className="token-stat-item">
+                        <span className="token-stat-label">$/Turn</span>
+                        <span className="token-stat-value">${tokenStats.total_turns ? (totalCost / tokenStats.total_turns).toFixed(4) : '0'}</span>
+                      </div>
+                    </div>
+                    {budget > 0 && (
+                      <div style={{ marginTop: '6px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--fg2)', marginBottom: '3px' }}>
+                          <span>Budget: {(totalTokens / 1000).toFixed(0)}K / {(budget / 1000).toFixed(0)}K</span>
+                          <span style={{ color: budgetUsed > 80 ? 'var(--red)' : 'var(--fg2)' }}>{budgetUsed.toFixed(0)}%</span>
+                        </div>
+                        <div className="budget-progress-bar">
+                          <div className="budget-progress-fill" style={{ width: `${budgetUsed}%`, background: budgetUsed > 80 ? 'var(--red)' : budgetUsed > 50 ? 'var(--yellow)' : 'var(--green)' }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {tokenStats.history && tokenStats.history.length > 0 && (
-                <div className="token-history-bar">
+                <div className="token-history-bar" style={{ marginTop: '8px' }}>
                   {tokenStats.history.slice(-20).map((h: any, i: number) => (
                     <div key={i} className="token-bar-item" style={{ height: `${Math.min(100, Math.max(4, (h.input_tokens + h.output_tokens) / 100))}%` }} title={`${h.input_tokens + h.output_tokens} tokens`} />
                   ))}
@@ -384,6 +422,33 @@ function RightPanel() {
                 {t.goalDesc || '设定当前任务目标，agent会在sys_prompt中看到'}
               </p>
             </div>
+          </div>
+
+          {/* Budget Control */}
+          <div style={{ marginTop: '12px', borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
+            <label style={{ fontSize: '12px', color: 'var(--text-2)' }}>💰 Budget Limit</label>
+            <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+              <input
+                className="rp-input"
+                type="number"
+                value={budgetInput}
+                onChange={e => setBudgetInput(e.target.value)}
+                placeholder="Max tokens (e.g. 100000)"
+                style={{ flex: 1 }}
+              />
+              <button
+                className="action-btn"
+                onClick={() => {
+                  if (id && budgetInput) {
+                    setBudget(id, parseInt(budgetInput, 10));
+                    showToast('Budget updated');
+                  }
+                }}
+              >✓</button>
+            </div>
+            <p style={{ margin: '4px 0 0', fontSize: '11px', color: 'var(--text-3)' }}>
+              设定token预算上限，达到后agent自动停止
+            </p>
           </div>
 
           {/* GA Supported Commands Reference */}
