@@ -172,16 +172,24 @@ function Sidebar() {
             <div className="ic-meta">
               PID {inst.pid} · {formatUptime(inst.uptime)} · {inst.tokens_used >= 1000 ? `${(inst.tokens_used / 1000).toFixed(1)}K` : inst.tokens_used} tok
             </div>
-            <div style={{ fontSize: 10, color: inst.project_dir ? 'var(--accent)' : 'var(--text-3)', marginTop: 2, paddingLeft: 14, cursor: 'pointer' }}
+            <div style={{ fontSize: 12, color: inst.project_dir ? 'var(--accent)' : 'var(--text-2)',
+              marginTop: 4, paddingLeft: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4,
+              padding: '3px 8px 3px 14px', borderRadius: 4,
+              background: inst.project_dir ? 'rgba(var(--accent-rgb, 99,102,241), 0.08)' : 'var(--bg-3)',
+              border: '1px solid ' + (inst.project_dir ? 'var(--accent)' : 'var(--border)'),
+              transition: 'all 0.15s' }}
               onClick={(e) => {
                 e.stopPropagation();
                 setEditingProjectId(editingProjectId === inst.id ? null : inst.id);
                 setEditProjectDir(inst.project_dir || '');
                 setEditReflectScript(inst.reflect_script || '');
               }}>
-              {inst.project_dir
-                ? `📁 ${inst.project_dir.split(/[/\\]/).filter(Boolean).pop()}`
-                : (lang === 'zh' ? '📁 选择项目目录' : '📁 Set project')}
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {inst.project_dir
+                  ? `📁 ${inst.project_dir.replace(/\\/g, '/').split('/').filter(Boolean).pop()}`
+                  : (lang === 'zh' ? '📁 点击设置项目目录' : '📁 Click to set project folder')}
+              </span>
+              <span style={{ fontSize: 10, opacity: 0.6 }}>{editingProjectId === inst.id ? '▲' : '▼'}</span>
             </div>
             <div className="ic-tags">
               <span className={`ic-tag ${inst.health === 'healthy' ? 'on' : ''}`}>{t.healthy}</span>
