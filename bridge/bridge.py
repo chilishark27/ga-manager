@@ -395,6 +395,11 @@ def main():
     parser.add_argument("--goal", default="", help="Goal prompt")
     parser.add_argument("--recover", action="store_true", help="Recover history from model_responses")
     parser.add_argument("--project-dir", default="", help="Project directory for context injection")
+    parser.add_argument("--reflect", default="", help="Path to reflect script")
+    parser.add_argument("--team-worker", action="store_true", help="Enable team_worker mode")
+    parser.add_argument("--verbose", action="store_true", help="Enable verbose output")
+    parser.add_argument("--scheduler", action="store_true", help="Enable scheduler")
+    parser.add_argument("--peer-hint", action="store_true", help="Enable peer_hint")
     args = parser.parse_args()
 
     # Build project context if --project-dir was specified
@@ -438,15 +443,26 @@ def main():
             })
             return
 
-        # Configure agent
+        # Configure agent from CLI args
         if args.llm_no > 0:
             agent.next_llm(args.llm_no)
         if args.goal:
             agent.goal = args.goal
         if args.autonomous:
             agent.autonomous = True
+        if args.team_worker:
+            agent.team_worker = True
+        if args.verbose:
+            agent.verbose = True
+        if args.scheduler:
+            agent.scheduler = True
+        if args.peer_hint:
+            agent.peer_hint = True
+        else:
+            agent.peer_hint = False
+        if args.reflect:
+            agent.reflect = args.reflect
         agent.inc_out = False
-        agent.peer_hint = False
 
         # Apply instance isolation (temp dir separation + memory file locking)
         try:

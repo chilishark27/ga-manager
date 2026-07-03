@@ -359,6 +359,18 @@ func (m *InstanceManager) Create(req models.CreateInstanceRequest) (*models.Inst
 	if projectDir != "" {
 		args = append(args, "--project-dir", projectDir)
 	}
+	if req.TeamWorker {
+		args = append(args, "--team-worker")
+	}
+	if req.Verbose {
+		args = append(args, "--verbose")
+	}
+	if req.Scheduler {
+		args = append(args, "--scheduler")
+	}
+	if req.PeerHint {
+		args = append(args, "--peer-hint")
+	}
 
 	cmd := exec.CommandContext(ctx, pythonPath, args...)
 	workDir := gaRoot
@@ -1035,9 +1047,33 @@ func (m *InstanceManager) Start(id string) error {
 	if inst.goal != "" {
 		args = append(args, "--goal", inst.goal)
 	}
+	if inst.teamWorker {
+		args = append(args, "--team-worker")
+	}
+	if inst.verbose {
+		args = append(args, "--verbose")
+	}
+	if inst.scheduler {
+		args = append(args, "--scheduler")
+	}
+	if inst.peerHint {
+		args = append(args, "--peer-hint")
+	}
+	if inst.reflect && inst.reflectScript != "" {
+		args = append(args, "--reflect", inst.reflectScript)
+	}
+	if inst.projectDir != "" {
+		args = append(args, "--project-dir", inst.projectDir)
+	}
 
 	cmd := exec.CommandContext(ctx, pythonPath, args...)
-	cmd.Dir = m.config.GARoot
+	workDir := m.config.GARoot
+	if inst.projectDir != "" {
+		if _, err := os.Stat(inst.projectDir); err == nil {
+			workDir = inst.projectDir
+		}
+	}
+	cmd.Dir = workDir
 	cmd.Env = buildBridgeEnv()
 	hideWindow(cmd)
 

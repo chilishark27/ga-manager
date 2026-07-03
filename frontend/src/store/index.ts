@@ -79,6 +79,9 @@ interface AppState {
 
   // Chat (WebSocket-based)
   messages: ChatMessage[];
+  chatTotal: number;
+  chatOffset: number;
+  chatLoading: boolean;
   wsConnected: boolean;
   connectWs: (instanceId: string) => void;
   disconnectWs: () => void;
@@ -89,6 +92,7 @@ interface AppState {
   interruptChat: (id: string) => Promise<void>;
   setBudget: (id: string, maxTokens: number) => Promise<void>;
   deleteInstance: (id: string) => Promise<void>;
+  loadMoreMessages: () => Promise<void>;
 
   // UI state
   showLLMSelector: boolean;
@@ -317,51 +321,53 @@ export const useStore = create<AppState>((set, get) => ({
     set({ activeInstanceId: id, messages: cached });
     // Always connect WebSocket when selecting an instance
     get().connectWs(id);
-    // If no cached messages, try to recover from latest session file
+    // If no cached messages, fetch from paginated chat history API
     if (cached.length === 0) {
-      fetch(`${API_BASE}/instances/${id}/sessions`)
-        .then(r => r.ok ? r.json() : [])
-        .then(sessions => {
-          if (sessions && sessions.length > 0) {
-            const latest = sessions[0];
-            fetch(`${API_BASE}/instances/${id}/sessions/${encodeURIComponent(latest.filename || latest.name)}`)
-              .then(r => r.ok ? r.text() : '')
-              .then(text => {
-                if (text && get().activeInstanceId === id && get().messages.length === 0) {
-                  // Parse session log into messages
-                  const lines = text.split('\n');
-                  const msgs: ChatMessage[] = [];
-                  let currentRole: 'user' | 'agent' | null = null;
-                  let content = '';
-                  for (const line of lines) {
-                    if (line.startsWith('=== Prompt ===')) {
-                      if (currentRole && content.trim()) {
-                        msgs.push({ role: currentRole, content: content.trim(), status: 'done' });
-                      }
-                      currentRole = 'user';
-                      content = '';
-                    } else if (line.startsWith('=== Response ===')) {
-                      if (currentRole && content.trim()) {
-                        msgs.push({ role: currentRole, content: content.trim(), status: 'done' });
-                      }
-                      currentRole = 'agent';
-                      content = '';
-                    } else if (currentRole) {
-                      content += line + '\n';
-                    }
-                  }
-                  if (currentRole && content.trim()) {
-                    msgs.push({ role: currentRole, content: content.trim(), status: 'done' });
-                  }
-                  if (msgs.length > 0) {
-                    set({ messages: msgs.slice(-200) });
-                    saveMessages(id, msgs.slice(-200));
-                  }
-                }
-              }).catch(() => {});
+      set({ chatLoading: true });
+      fetch(`${API_BASE}/instances/${id}/chat?offset=0&limit=50`)
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (data && get().activeInstanceId === id && get().messages.length === 0) {
+            const msgs: ChatMessage[] = (data.messages || []).map((m: any) => ({
+              role: m.role === 'user' ? 'user' : 'agent',
+              content: m.content || '',
+              status: 'done' as const,
+            }));
+            if (msgs.length > 0) {
+              set({ messages: msgs, chatTotal: data.total || 0, chatOffset: data.offset + data.limit });
+              saveMessages(id, msgs);
+            }
           }
-        }).catch(() => {});
+        })
+        .catch(() => {})
+        .finally(() => set({ chatLoading: false }));
     }
+  },
+
+  loadMoreMessages: async () => {
+    const id = get().activeInstanceId;
+    if (!id || get().chatLoading) return;
+    const offset = get().chatOffset;
+    const total = get().chatTotal;
+    if (offset >= total) return; // no more to load
+    set({ chatLoading: true });
+    try {
+      const res = await fetch(`${API_BASE}/instances/${id}/chat?offset=${offset}&limit=50`);
+      if (res.ok) {
+        const data = await res.json();
+        const older: ChatMessage[] = (data.messages || []).map((m: any) => ({
+          role: m.role === 'user' ? 'user' : 'agent',
+          content: m.content || '',
+          status: 'done' as const,
+        }));
+        if (older.length > 0) {
+          const merged = [...older, ...get().messages];
+          set({ messages: merged, chatOffset: offset + older.length });
+          saveMessages(id, merged.slice(-MAX_STORED_MESSAGES));
+        }
+      }
+    } catch { /* ignore */ }
+    set({ chatLoading: false });
   },
 
   toggleInstance: async (id: string) => {
@@ -430,6 +436,9 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   messages: [],
+  chatTotal: 0,
+  chatOffset: 0,
+  chatLoading: false,
   wsConnected: false,
 
   connectWs: (instanceId: string) => {

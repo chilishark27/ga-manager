@@ -54,6 +54,10 @@ type CreateInstanceRequest struct {
 	Reflect       bool   `json:"reflect"`
 	ProjectDir    string `json:"project_dir"`
 	ReflectScript string `json:"reflect_script"`
+	TeamWorker    bool   `json:"team_worker"`
+	Verbose       bool   `json:"verbose"`
+	Scheduler     bool   `json:"scheduler"`
+	PeerHint      bool   `json:"peer_hint"`
 }
 
 // AppConfig holds the manager-level configuration
