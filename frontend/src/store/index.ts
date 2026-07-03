@@ -87,13 +87,14 @@ interface AppState {
   deleteMessage: (index: number) => void;
   editMessage: (index: number, content: string) => void;
   interruptChat: (id: string) => Promise<void>;
+  setBudget: (id: string, maxTokens: number) => Promise<void>;
   deleteInstance: (id: string) => Promise<void>;
 
   // UI state
   showLLMSelector: boolean;
   setShowLLMSelector: (v: boolean) => void;
   toast: string | null;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, severity?: 'info' | 'warning' | 'error') => void;
 
   // Resources
   resources: { type: string; usage: number; detail: string }[];
@@ -493,19 +494,39 @@ export const useStore = create<AppState>((set, get) => ({
             .replace(/`{3,}\s*\[Info\][^\n]*\n?/g, '')
             .replace(/`{3,}\s*$/g, '')
             .trim();
+
+          // Build cost/warning metadata for this turn
+          const meta: { tokens?: string; budget_warning?: string; loop_warning?: string } = {};
+          if (data.token_detail) {
+            const td = data.token_detail;
+            meta.tokens = `in:${td.input || 0} out:${td.output || 0} cache:${td.cache_read || 0}`;
+          }
+          if (data.budget_exceeded) {
+            meta.budget_warning = '⚠️ Token budget exceeded — instance auto-stopped';
+          }
+          if (data.loop_detected) {
+            meta.loop_warning = `🔄 Loop detected: ${data.loop_detected}`;
+          }
+
           set(state => {
             const msgs = [...state.messages];
             const lastMsg = msgs[msgs.length - 1];
             if (lastMsg && lastMsg.role === 'agent') {
-              // Update existing agent message (whether streaming or done from previous turn)
-              msgs[msgs.length - 1] = { ...lastMsg, content: text || lastMsg.content, status: 'done' as const };
+              msgs[msgs.length - 1] = { ...lastMsg, content: text || lastMsg.content, status: 'done' as const, meta };
             } else {
-              msgs.push({ role: 'agent' as const, content: text, timestamp: Date.now(), status: 'done' as const });
+              msgs.push({ role: 'agent' as const, content: text, timestamp: Date.now(), status: 'done' as const, meta });
             }
-            // Persist after receiving final reply
             if (wsInstanceId) saveMessages(wsInstanceId, msgs);
             return { messages: msgs };
           });
+
+          // Show toast for budget/loop warnings
+          if (data.budget_exceeded) {
+            get().showToast('⚠️ Token预算已耗尽，实例已自动停止', 'warning');
+          }
+          if (data.loop_detected) {
+            get().showToast(`🔄 检测到循环: ${data.loop_detected}`, 'warning');
+          }
         } else if (event === 'interrupting') {
           // User sent supplement while GA busy — aborting current reply
           const msg = data.msg || '正在打断当前回复...';
@@ -669,6 +690,24 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  setBudget: async (id: string, maxTokens: number) => {
+    try {
+      const res = await fetch(`${API_BASE}/instances/${id}/budget`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ max_tokens: maxTokens }),
+      });
+      if (res.ok) {
+        get().showToast(`预算已设置: ${maxTokens.toLocaleString()} tokens`);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        get().showToast((err as any).error || '设置预算失败', 'error');
+      }
+    } catch {
+      get().showToast('设置预算失败: 网络错误', 'error');
+    }
+  },
+
   toggleFeature: async (id: string, feature: 'autonomous' | 'reflect' | 'scheduler' | 'team_worker' | 'goal' | 'peer_hint' | 'verbose' | 'dev_mode') => {
     const inst = get().instances.find(i => i.id === id);
     if (!inst) return;
@@ -787,7 +826,7 @@ export const useStore = create<AppState>((set, get) => ({
   setShowLLMSelector: (v: boolean) => set({ showLLMSelector: v }),
 
   toast: null,
-  showToast: (msg: string) => {
+  showToast: (msg: string, _severity?: string) => {
     set({ toast: msg });
     setTimeout(() => set({ toast: null }), 2500);
   },

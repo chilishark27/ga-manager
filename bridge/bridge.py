@@ -526,6 +526,101 @@ def main():
     abort_for_supplement = False  # True when aborting to process a supplement
     current_dq = None  # Reference to current display_queue for abort sentinel
 
+    # --- Cost Optimization: Budget & Real Token Tracking ---
+    budget_config = {
+        "max_tokens": 0,        # 0 = unlimited
+        "max_cost_usd": 0.0,    # 0 = unlimited
+        "warn_threshold": 0.8,  # warn at 80%
+        "auto_downgrade": False, # auto switch to cheaper model on budget hit
+    }
+    budget_warned = [False]  # mutable flag for 80% warning
+
+    def _get_real_token_delta():
+        """Get real token counts from cost_tracker (delta since last call)."""
+        try:
+            from frontends.cost_tracker import all_trackers
+            trackers = all_trackers()
+            total = {"input": 0, "output": 0, "cache_create": 0, "cache_read": 0, "requests": 0}
+            for _name, ts in trackers.items():
+                total["input"] += ts.input
+                total["output"] += ts.output
+                total["cache_create"] += ts.cache_create
+                total["cache_read"] += ts.cache_read
+                total["requests"] += ts.requests
+            return total
+        except Exception:
+            return None
+
+    _last_token_snapshot = [_get_real_token_delta()]  # baseline
+
+    def _get_turn_tokens():
+        """Return tokens used in this turn (delta from last snapshot)."""
+        current = _get_real_token_delta()
+        if current is None or _last_token_snapshot[0] is None:
+            return None
+        prev = _last_token_snapshot[0]
+        delta = {k: current[k] - prev.get(k, 0) for k in current}
+        _last_token_snapshot[0] = current
+        return delta
+
+    def _check_budget():
+        """Check if budget is exceeded. Returns (exceeded: bool, msg: str)."""
+        if budget_config["max_tokens"] <= 0 and budget_config["max_cost_usd"] <= 0:
+            return False, ""
+        current = _get_real_token_delta()
+        if current is None:
+            return False, ""
+        total_tokens = current["input"] + current["output"] + current["cache_create"] + current["cache_read"]
+        # Token budget check
+        if budget_config["max_tokens"] > 0:
+            ratio = total_tokens / budget_config["max_tokens"]
+            if ratio >= 1.0:
+                return True, f"Token budget exceeded: {total_tokens}/{budget_config['max_tokens']}"
+            if ratio >= budget_config["warn_threshold"] and not budget_warned[0]:
+                budget_warned[0] = True
+                send({"event": "log", "msg": f"⚠️ Token usage at {ratio*100:.0f}% ({total_tokens}/{budget_config['max_tokens']})"})
+        return False, ""
+
+    # --- Turn Optimization: Loop Detection ---
+    _recent_outputs = []  # last N output hashes for loop detection
+    LOOP_DETECT_WINDOW = 4  # check last 4 outputs
+    LOOP_SIMILARITY_THRESHOLD = 0.85  # 85% similar = loop
+
+    def _is_loop_detected(text):
+        """Detect if agent is stuck in a loop by comparing recent outputs."""
+        import hashlib
+        if len(text) < 50:  # too short to meaningfully compare
+            return False
+        # Use first 500 chars as fingerprint (captures structure, not details)
+        fingerprint = text[:500].strip()
+        h = hashlib.md5(fingerprint.encode()).hexdigest()
+        _recent_outputs.append((h, fingerprint))
+        if len(_recent_outputs) > LOOP_DETECT_WINDOW:
+            _recent_outputs.pop(0)
+        if len(_recent_outputs) < 3:
+            return False
+        # Check: if 3+ of last 4 have same hash = exact loop
+        hashes = [x[0] for x in _recent_outputs]
+        from collections import Counter
+        most_common_count = Counter(hashes).most_common(1)[0][1]
+        if most_common_count >= 3:
+            return True
+        # Check structural similarity (shared lines ratio)
+        if len(_recent_outputs) >= 3:
+            last = _recent_outputs[-1][1].splitlines()
+            prev = _recent_outputs[-2][1].splitlines()
+            if last and prev:
+                shared = len(set(last) & set(prev))
+                total = max(len(set(last) | set(prev)), 1)
+                if shared / total > LOOP_SIMILARITY_THRESHOLD:
+                    # Also check -3
+                    prev2 = _recent_outputs[-3][1].splitlines()
+                    shared2 = len(set(last) & set(prev2))
+                    total2 = max(len(set(last) | set(prev2)), 1)
+                    if shared2 / total2 > LOOP_SIMILARITY_THRESHOLD:
+                        return True
+        return False
+
     def process_pending():
         """Process next pending message after current task finishes"""
         nonlocal is_busy, total_turns, current_dq
@@ -750,10 +845,42 @@ def main():
                     send({"event": "next", "text": item["next"]})
                 if "done" in item:
                     text = item["done"]
-                    # Estimate tokens: ~1.3 chars per token for mixed zh/en
-                    est_tokens = max(10, len(text) * 10 // 13)
-                    send({"event": "done", "text": text, "tokens": est_tokens})
-                    _dbg(f"relay sent done, len={len(text)}, tokens={est_tokens}")
+                    # Real token tracking from cost_tracker (fallback to estimate)
+                    turn_tokens = _get_turn_tokens()
+                    if turn_tokens and turn_tokens.get("requests", 0) > 0:
+                        real_total = turn_tokens["input"] + turn_tokens["output"]
+                        token_detail = {
+                            "input": turn_tokens["input"],
+                            "output": turn_tokens["output"],
+                            "cache_create": turn_tokens["cache_create"],
+                            "cache_read": turn_tokens["cache_read"],
+                        }
+                    else:
+                        # Fallback: estimate tokens
+                        real_total = max(10, len(text) * 10 // 13)
+                        token_detail = None
+
+                    # Loop detection: check if agent is repeating itself
+                    if _is_loop_detected(text):
+                        send({"event": "log", "msg": "⚠️ Loop detected: agent producing repetitive output. Auto-interrupting."})
+                        send({"event": "done", "text": text, "tokens": real_total,
+                              "token_detail": token_detail, "loop_detected": True})
+                        _dbg(f"relay: LOOP DETECTED, auto-break after {total_turns} turns")
+                        # Clear the loop history after detection
+                        _recent_outputs.clear()
+                        break
+
+                    # Budget check: stop if over limit
+                    exceeded, budget_msg = _check_budget()
+                    if exceeded:
+                        send({"event": "log", "msg": f"🛑 {budget_msg}. Stopping task."})
+                        send({"event": "done", "text": text, "tokens": real_total,
+                              "token_detail": token_detail, "budget_exceeded": True})
+                        _dbg(f"relay: BUDGET EXCEEDED: {budget_msg}")
+                        break
+
+                    send({"event": "done", "text": text, "tokens": real_total, "token_detail": token_detail})
+                    _dbg(f"relay sent done, len={len(text)}, tokens={real_total}, detail={token_detail}")
                     break
         except Exception as e:
             _dbg(f"relay ERROR: {e}")

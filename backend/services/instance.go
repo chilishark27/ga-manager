@@ -626,17 +626,36 @@ func (m *InstanceManager) readBridgeOutput(inst *managedInstance, stdout io.Read
 			inst.mu.Lock()
 			inst.state = models.StateRunning
 			inst.totalTurns++
-			// Use bridge-reported token count if available, else fallback estimate
+			// Use bridge-reported token count (now from real cost_tracker)
 			if tokensVal, ok := event["tokens"].(float64); ok && tokensVal > 0 {
 				inst.tokensUsed += int(tokensVal)
 			} else if text, ok := event["text"].(string); ok {
-				estimated := len(text) * 10 / 13 // ~1.3 chars per token
+				estimated := len(text) * 10 / 13
 				if estimated < 10 {
 					estimated = 10
 				}
 				inst.tokensUsed += estimated
 			} else {
 				inst.tokensUsed += 50
+			}
+			// Sync detailed token breakdown to tokenStats if available
+			if detail, ok := event["token_detail"].(map[string]interface{}); ok && inst.tokenStats != nil {
+				input, _ := toInt64(detail["input"])
+				output, _ := toInt64(detail["output"])
+				cacheCreate, _ := toInt64(detail["cache_create"])
+				cacheRead, _ := toInt64(detail["cache_read"])
+				if input > 0 || output > 0 {
+					inst.tokenStats.Record(input, output, cacheCreate, cacheRead)
+				}
+			}
+			// Handle budget exceeded - mark instance as stopped
+			if exceeded, ok := event["budget_exceeded"].(bool); ok && exceeded {
+				inst.lastError = "Budget exceeded - auto stopped"
+				inst.state = models.StateStopped
+			}
+			// Handle loop detection - mark in lastError for visibility
+			if loopMsg, ok := event["loop_detected"].(string); ok && loopMsg != "" {
+				inst.lastError = "Loop detected: " + loopMsg
 			}
 			inst.mu.Unlock()
 			m.broadcast(inst, line)

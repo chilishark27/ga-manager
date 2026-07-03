@@ -90,6 +90,34 @@ func (h *ChatHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "interrupted"})
 }
 
+// SetBudget handles POST /api/instances/{id}/budget
+func (h *ChatHandler) SetBudget(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var body struct {
+		MaxTokens int `json:"max_tokens"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.MaxTokens <= 0 {
+		writeError(w, http.StatusBadRequest, "max_tokens must be positive")
+		return
+	}
+
+	cmd := map[string]interface{}{
+		"cmd":        "set_budget",
+		"max_tokens": body.MaxTokens,
+	}
+	if err := h.manager.SendCommand(id, cmd); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "budget_set"})
+}
+
 // UpdateConfig handles PATCH /api/instances/{id}/config
 func (h *ChatHandler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

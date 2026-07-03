@@ -29,6 +29,7 @@ export interface ChatMessage {
   status?: 'streaming' | 'done' | 'error' | 'pending';
   images?: string[];  // base64 data URLs for pasted images
   files?: { name: string; type: string; content: string }[];
+  meta?: { tokens?: string; budget_warning?: string; loop_warning?: string };
 }
 
 export interface CreateInstanceReq {

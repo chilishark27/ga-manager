@@ -86,6 +86,7 @@ func main() {
 	mux.HandleFunc("POST /api/instances/{id}/chat", chatHandler.SendMessage)
 	mux.HandleFunc("POST /api/instances/{id}/clear", chatHandler.ClearChat)
 	mux.HandleFunc("POST /api/instances/{id}/interrupt", chatHandler.Interrupt)
+	mux.HandleFunc("POST /api/instances/{id}/budget", chatHandler.SetBudget)
 	mux.HandleFunc("PATCH /api/instances/{id}/config", chatHandler.UpdateConfig)
 	mux.HandleFunc("GET /api/instances/{id}/sessions", chatHandler.ListSessions)
 	mux.HandleFunc("GET /api/instances/{id}/sessions/{file}", chatHandler.GetSessionContent)
