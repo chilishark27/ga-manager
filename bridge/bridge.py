@@ -473,13 +473,33 @@ def main():
         except Exception as e:
             send({"event": "log", "msg": f"[Isolation] Warning: {e} (continuing without isolation)"})
 
+        # Per-instance project directory isolation
+        # Each instance gets its own CWD, model_responses log, and handler working directory
+        if args.project_dir and os.path.isdir(args.project_dir):
+            project_dir = os.path.abspath(args.project_dir)
+            # Create per-instance temp/model_responses inside project_dir
+            instance_temp = os.path.join(project_dir, "temp")
+            instance_mr = os.path.join(instance_temp, "model_responses")
+            os.makedirs(instance_mr, exist_ok=True)
+            # Override agent's project_dir (used as handler CWD in GenericAgentHandler)
+            agent.project_dir = instance_temp
+            # Override log_path to write conversation log inside project_dir
+            import time as _time, random as _random
+            logid = f'{(_time.time_ns() + _random.randrange(1_000_000)) % 1_000_000:06d}'
+            agent.log_path = os.path.join(instance_mr, f'model_responses_{logid}.txt')
+            # Switch CWD to project_dir so relative file operations target the project
+            os.chdir(project_dir)
+            send({"event": "log", "msg": f"[Isolation] Project dir: {project_dir}, CWD switched, log isolated"})
+
         # Image support: build multimodal content_blocks in chat handler below
 
         # Recover history from model_responses if --recover flag
         if args.recover:
             send({"event": "log", "msg": "Recovering history from model_responses..."})
             try:
-                recovered = _recover_history(agent_dir)
+                # Use project_dir for recovery if set (logs are written there)
+                recover_root = project_dir if project_dir else agent_dir
+                recovered = _recover_history(recover_root)
                 if recovered:
                     agent.history = recovered
                     send({"event": "log", "msg": f"Recovered {len(recovered)} messages from model_responses"})
