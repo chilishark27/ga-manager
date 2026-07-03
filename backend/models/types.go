@@ -31,6 +31,10 @@ type Instance struct {
 	Goal          string `json:"goal,omitempty"`
 	Reflect       bool   `json:"reflect"`
 	DevMode       bool   `json:"dev_mode"`
+	TeamWorker    bool   `json:"team_worker"`
+	Scheduler     bool   `json:"scheduler"`
+	Verbose       bool   `json:"verbose"`
+	PeerHint      bool   `json:"peer_hint"`
 	ProjectDir    string `json:"project_dir,omitempty"`
 	ReflectScript string `json:"reflect_script,omitempty"`
 

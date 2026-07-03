@@ -65,6 +65,10 @@ type managedInstance struct {
 	goal          string
 	reflect       bool
 	devMode       bool
+	teamWorker    bool
+	scheduler     bool
+	verbose       bool
+	peerHint      bool
 	gaRoot        string
 	projectDir    string
 	reflectScript string
@@ -108,6 +112,10 @@ func (inst *managedInstance) toDTO() models.Instance {
 		Goal:          inst.goal,
 		Reflect:       inst.reflect,
 		DevMode:       inst.devMode,
+		TeamWorker:    inst.teamWorker,
+		Scheduler:     inst.scheduler,
+		Verbose:       inst.verbose,
+		PeerHint:      inst.peerHint,
 		ProjectDir:    inst.projectDir,
 		ReflectScript: inst.reflectScript,
 		TotalTurns: inst.totalTurns,
@@ -922,6 +930,22 @@ func (m *InstanceManager) UpdateFeature(id string, key string, value interface{}
 		if v, ok := value.(bool); ok {
 			inst.devMode = v
 		}
+	case "team_worker":
+		if v, ok := value.(bool); ok {
+			inst.teamWorker = v
+		}
+	case "scheduler":
+		if v, ok := value.(bool); ok {
+			inst.scheduler = v
+		}
+	case "verbose":
+		if v, ok := value.(bool); ok {
+			inst.verbose = v
+		}
+	case "peer_hint":
+		if v, ok := value.(bool); ok {
+			inst.peerHint = v
+		}
 	}
 	inst.mu.Unlock()
 
@@ -1195,10 +1219,15 @@ func (m *InstanceManager) GetConfig(id string) (string, error) {
 	defer inst.mu.RUnlock()
 
 	cfg := map[string]interface{}{
-		"llm_no":     inst.llmNo,
-		"autonomous": inst.autonomous,
-		"goal":       inst.goal,
-		"reflect":    inst.reflect,
+		"llm_no":      inst.llmNo,
+		"autonomous":  inst.autonomous,
+		"goal":        inst.goal,
+		"reflect":     inst.reflect,
+		"dev_mode":    inst.devMode,
+		"team_worker": inst.teamWorker,
+		"scheduler":   inst.scheduler,
+		"verbose":     inst.verbose,
+		"peer_hint":   inst.peerHint,
 	}
 	data, _ := json.Marshal(cfg)
 	return string(data), nil
@@ -1230,6 +1259,21 @@ func (m *InstanceManager) SaveConfig(id string, configJSON string) error {
 	}
 	if v, ok := cfg["reflect"].(bool); ok {
 		inst.reflect = v
+	}
+	if v, ok := cfg["dev_mode"].(bool); ok {
+		inst.devMode = v
+	}
+	if v, ok := cfg["team_worker"].(bool); ok {
+		inst.teamWorker = v
+	}
+	if v, ok := cfg["scheduler"].(bool); ok {
+		inst.scheduler = v
+	}
+	if v, ok := cfg["verbose"].(bool); ok {
+		inst.verbose = v
+	}
+	if v, ok := cfg["peer_hint"].(bool); ok {
+		inst.peerHint = v
 	}
 	inst.mu.Unlock()
 
