@@ -13,7 +13,14 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// wsDebug controls whether WS debug logging is enabled.
+// Set via WS_DEBUG=1 environment variable.
+var wsDebug = os.Getenv("WS_DEBUG") == "1"
+
 func wsLog(format string, args ...interface{}) {
+	if !wsDebug {
+		return
+	}
 	f, _ := os.OpenFile("ws_debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if f != nil {
 		defer f.Close()
@@ -34,8 +41,8 @@ func NewWSHandler(mgr *services.InstanceManager) *WSHandler {
 		manager: mgr,
 		upgrader: websocket.Upgrader{
 			CheckOrigin:     func(r *http.Request) bool { return true },
-			ReadBufferSize:  4096,
-			WriteBufferSize: 4096,
+			ReadBufferSize:  16384,
+			WriteBufferSize: 16384,
 		},
 	}
 }

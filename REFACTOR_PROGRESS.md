@@ -32,14 +32,20 @@ Branch: refactor/cleanup
 - All features now properly: toggle → set_config → bridge → persist → API response
 - 3 files changed, +53 lines
 
+### Phase2E: Frontend Feature Pills (commit 9413f74)
+- NavBar featurePills expanded: +team_worker, +verbose, +peer_hint (total 7 toggles)
+- Full feature toggle chain verified: types → store → UI → backend
+- TSC build clean
+
+### Phase2F: Performance Optimization (commit 9069352)
+- WebSocket buffer: 4KB → 16KB (better for LLM streaming)
+- wsLog: conditional (WS_DEBUG=1 env), eliminates disk I/O in production
+- Chat history: paginated API (offset/limit/total metadata)
+  - services: GetPage() + ExportChatPage()
+  - handler: ?offset=0&limit=50 (max 200)
+- 3 files changed, +71 lines
+
 ## Next Steps (TODO)
-- Phase2E: Frontend UI polish
-  - Feature toggles UI connected to new backend fields
-  - Per-instance project folder picker in UI
-  - Cost/budget display per instance
-- Phase2F: Team worker / hive integration
-  - team_worker toggle ON → trigger hive coordination
-  - BBS board visualization in UI
-- Phase2G: Performance
-  - WebSocket efficiency
-  - Lazy loading for logs/history
+- Frontend store: adapt fetchChatHistory to new paginated response format
+- Team worker / hive deep integration
+- BBS board visualization in UI

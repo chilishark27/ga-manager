@@ -294,6 +294,26 @@ func (ch *chatHistory) GetAll() []ChatMessage {
 	return result
 }
 
+// GetPage returns a paginated slice of messages. offset is from the end (newest first).
+// Returns messages[total-offset-limit : total-offset], reversed to chronological order.
+// Also returns total count for frontend pagination.
+func (ch *chatHistory) GetPage(offset, limit int) ([]ChatMessage, int) {
+	ch.mu.RLock()
+	defer ch.mu.RUnlock()
+	total := len(ch.messages)
+	if total == 0 || offset >= total {
+		return []ChatMessage{}, total
+	}
+	end := total - offset
+	start := end - limit
+	if start < 0 {
+		start = 0
+	}
+	result := make([]ChatMessage, end-start)
+	copy(result, ch.messages[start:end])
+	return result, total
+}
+
 func (ch *chatHistory) Clear() {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
@@ -308,11 +328,19 @@ func (m *InstanceManager) ExportChat(id string) ([]ChatMessage, error) {
 	if !ok {
 		return nil, fmt.Errorf("instance %s not found", id)
 	}
-
-	if inst.chat == nil {
-		return []ChatMessage{}, nil
-	}
 	return inst.chat.GetAll(), nil
+}
+
+// ExportChatPage returns a paginated slice of chat history.
+func (m *InstanceManager) ExportChatPage(id string, offset, limit int) ([]ChatMessage, int, error) {
+	m.mu.RLock()
+	inst, ok := m.instances[id]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, 0, fmt.Errorf("instance %s not found", id)
+	}
+	messages, total := inst.chat.GetPage(offset, limit)
+	return messages, total, nil
 }
 
 // ClearChatHistory clears the chat history for an instance.

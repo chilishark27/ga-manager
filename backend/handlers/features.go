@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"ga_manager/services"
 )
@@ -29,15 +30,42 @@ func (h *FeaturesHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, logs)
 }
 
-// GetChatHistory returns chat history for an instance.
+// GetChatHistory returns chat history for an instance with pagination support.
+// Query params: offset (default 0), limit (default 50, max 200)
 func (h *FeaturesHandler) GetChatHistory(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	messages, err := h.manager.ExportChat(id)
+
+	// Parse pagination params
+	offsetStr := r.URL.Query().Get("offset")
+	limitStr := r.URL.Query().Get("limit")
+
+	offset := 0
+	limit := 50
+	if offsetStr != "" {
+		if v, err := strconv.Atoi(offsetStr); err == nil && v >= 0 {
+			offset = v
+		}
+	}
+	if limitStr != "" {
+		if v, err := strconv.Atoi(limitStr); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+
+	messages, total, err := h.manager.ExportChatPage(id, offset, limit)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, messages)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"messages": messages,
+		"total":    total,
+		"offset":   offset,
+		"limit":    limit,
+	})
 }
 
 // ExportChat exports chat history as JSON download.
