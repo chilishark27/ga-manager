@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback, memo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useStore } from '../store';
@@ -42,17 +42,39 @@ const GA_COMMANDS = [
 ];
 
 function ChatPage() {
-  const {
-    messages, sendMessage, activeInstance: getActiveInstance, clearChat, interruptChat,
-    deleteMessage, editMessage,
-    toggleInstance, toggleFeature, fetchLLMs, attachedPort, detachInstance,
-    replayMode, setReplayMode, replaySessions, replaySteps, replayIndex,
-    fetchReplaySessions, loadReplaySession, setReplayIndex,
-    searchMessages, searchResults,
-  } = useStore();
+  // Use individual selectors to avoid re-rendering on unrelated store changes
+  const messages = useStore(s => s.messages);
+  const sendMessage = useStore(s => s.sendMessage);
+  const getActiveInstance = useStore(s => s.activeInstance);
+  const clearChat = useStore(s => s.clearChat);
+  const interruptChat = useStore(s => s.interruptChat);
+  const deleteMessage = useStore(s => s.deleteMessage);
+  const editMessage = useStore(s => s.editMessage);
+  const toggleInstance = useStore(s => s.toggleInstance);
+  const toggleFeature = useStore(s => s.toggleFeature);
+  const fetchLLMs = useStore(s => s.fetchLLMs);
+  const attachedPort = useStore(s => s.attachedPort);
+  const detachInstance = useStore(s => s.detachInstance);
+  const replayMode = useStore(s => s.replayMode);
+  const setReplayMode = useStore(s => s.setReplayMode);
+  const replaySessions = useStore(s => s.replaySessions);
+  const replaySteps = useStore(s => s.replaySteps);
+  const replayIndex = useStore(s => s.replayIndex);
+  const fetchReplaySessions = useStore(s => s.fetchReplaySessions);
+  const loadReplaySession = useStore(s => s.loadReplaySession);
+  const setReplayIndex = useStore(s => s.setReplayIndex);
+  const searchMessages = useStore(s => s.searchMessages);
+  const searchResults = useStore(s => s.searchResults);
+
   const { t, tf } = useI18n();
   const activeInstance = getActiveInstance();
-  const [input, setInput] = useState('');
+
+  // Uncontrolled textarea: ref-based input to avoid re-renders on every keystroke
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputValueRef = useRef('');
+  const setInput = (val: string) => { inputValueRef.current = val; if (inputRef.current) inputRef.current.value = val; };
+  const getInput = () => inputValueRef.current;
+
   const [pastedImages, setPastedImages] = useState<string[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<{ name: string; type: string; content: string }[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -66,6 +88,7 @@ function ChatPage() {
   const [branches, setBranches] = useState<{ id: string; label: string; messages: any[] }[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [showCmdMenu, setShowCmdMenu] = useState(false);
+  const [cmdMenuFilter, setCmdMenuFilter] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editContent, setEditContent] = useState('');
@@ -99,6 +122,7 @@ function ChatPage() {
   }, [messages.length]);
 
   const handleSend = () => {
+    const input = getInput();
     if (!input.trim() && pastedImages.length === 0 && attachedFiles.length === 0) return;
     if (input.trim()) {
       const newHistory = [input.trim(), ...inputHistory.filter(h => h !== input.trim())].slice(0, 50);
@@ -117,6 +141,7 @@ function ChatPage() {
     setAttachedFiles([]);
     setHistoryIndex(-1);
     setDraftInput('');
+    setShowCmdMenu(false);
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
@@ -179,13 +204,14 @@ function ChatPage() {
       e.preventDefault();
       handleSend();
     }
+    const curInput = getInput();
     if (e.key === 'ArrowUp' && !e.shiftKey) {
       const textarea = e.target as HTMLTextAreaElement;
-      if (textarea.selectionStart === 0 || input === '') {
+      if (textarea.selectionStart === 0 || curInput === '') {
         if (inputHistory.length > 0 && historyIndex < inputHistory.length - 1) {
           e.preventDefault();
           const newIdx = historyIndex + 1;
-          if (historyIndex === -1) setDraftInput(input);
+          if (historyIndex === -1) setDraftInput(curInput);
           setHistoryIndex(newIdx);
           setInput(inputHistory[newIdx]);
         }
@@ -193,7 +219,7 @@ function ChatPage() {
     }
     if (e.key === 'ArrowDown' && !e.shiftKey) {
       const textarea = e.target as HTMLTextAreaElement;
-      if (textarea.selectionStart === input.length || input === '') {
+      if (textarea.selectionStart === curInput.length || curInput === '') {
         if (historyIndex > 0) {
           e.preventDefault();
           const newIdx = historyIndex - 1;
@@ -241,14 +267,14 @@ function ChatPage() {
     setShowSessionRestore(false);
   };
 
-  const toggleTurn = (key: string) => {
+  const toggleTurn = useCallback((key: string) => {
     setExpandedTurns(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
-  };
+  }, []);
 
   // Welcome screen when no instance selected
   if (!activeInstance && attachedPort) {
@@ -630,7 +656,7 @@ function ChatPage() {
         )}
         {showCmdMenu && (
           <div className="cmd-menu">
-            {GA_COMMANDS.filter(c => c.cmd.startsWith(input)).map(c => (
+            {GA_COMMANDS.filter(c => c.cmd.startsWith(cmdMenuFilter)).map(c => (
               <div key={c.cmd} className="cmd-menu-item" onClick={() => { setInput(c.cmd.split(' ')[0] + ' '); setShowCmdMenu(false); }}>
                 <span className="cmd-menu-cmd">{c.cmd}</span>
                 <span className="cmd-menu-desc">{c.desc}</span>
@@ -642,15 +668,23 @@ function ChatPage() {
           <input type="file" ref={fileInputRef} style={{display:'none'}} multiple onChange={handleFileSelect} />
           <button className="attach-btn" onClick={() => fileInputRef.current?.click()} title="Attach file">&#128206;</button>
           <textarea
+            ref={inputRef}
             className="chat-input"
             placeholder={isDragging ? 'Drop files here...' : t.inputPlaceholder}
-            value={input}
-            onChange={e => { setInput(e.target.value); setShowCmdMenu(e.target.value.startsWith('/') && !e.target.value.includes(' ')); }}
+            defaultValue=""
+            onInput={e => {
+              const val = (e.target as HTMLTextAreaElement).value;
+              inputValueRef.current = val;
+              // Show command menu when typing "/" at start
+              const isCmd = val.startsWith('/') && !val.includes(' ');
+              if (isCmd !== showCmdMenu) { setShowCmdMenu(isCmd); }
+              if (isCmd) setCmdMenuFilter(val);
+            }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             rows={2}
           />
-          <button className="send-btn" onClick={handleSend} disabled={!input.trim() && pastedImages.length === 0 && attachedFiles.length === 0}>{t.send}</button>
+          <button className="send-btn" onClick={handleSend} disabled={false}>{t.send}</button>
           {activeInstance.status === 'busy' && (
             <button className="interrupt-btn" onClick={() => interruptChat(activeInstance.id)}>Stop</button>
           )}

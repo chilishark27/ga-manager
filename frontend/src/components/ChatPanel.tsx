@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, memo } from 'react';
+import { useState, useRef, useEffect, useMemo, memo, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useStore } from '../store';
@@ -6,14 +6,104 @@ import { useI18n } from '../i18n';
 import CodeBlock from './CodeBlock';
 import { cleanReply, foldTurns, FoldedTurn, SessionFile, parseSessionLog } from '../utils/chatUtils';
 
+// Memoized markdown code component to avoid re-creating on each render
+const mdComponents = { code: ({ className, children }: any) => <CodeBlock className={className}>{children}</CodeBlock> };
+const remarkPlugins = [remarkGfm];
+
+// Memoized single message to avoid re-rendering all messages when one streams
+const MessageItem = memo(function MessageItem({ msg, idx, expandedTurns, toggleTurn, sendFailed }: {
+  msg: any; idx: number; expandedTurns: Set<string>; toggleTurn: (key: string) => void; sendFailed: string;
+}) {
+  if (msg.role === 'agent') {
+    const turns = foldTurns(msg.content);
+    if (turns && turns.length > 1) {
+      return (
+        <div className="msg agent">
+          <div className="msg-bubble msg-folded-container">
+            {turns.map((turn, ti) => {
+              const turnKey = `${idx}-${ti}`;
+              const isExpanded = turn.isLast || expandedTurns.has(turnKey);
+              return (
+                <div key={ti} className={`turn-block ${isExpanded ? 'expanded' : 'collapsed'}`}>
+                  {!turn.isLast && (
+                    <div className="turn-header" onClick={() => toggleTurn(turnKey)}>
+                      <span className="turn-chevron">{isExpanded ? '▾' : '▸'}</span>
+                      <span className="turn-label">Turn {turn.turnNumber}</span>
+                      {!isExpanded && <span className="turn-summary">{turn.summary}</span>}
+                    </div>
+                  )}
+                  {isExpanded && (
+                    <div className="turn-content">
+                      <ReactMarkdown remarkPlugins={remarkPlugins} components={mdComponents}>{turn.content}</ReactMarkdown>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {msg.status === 'error' && <span className="msg-error">{sendFailed}</span>}
+        </div>
+      );
+    }
+    return (
+      <div className="msg agent">
+        <div className="msg-bubble">
+          {msg.status === 'streaming'
+            ? <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, fontFamily: 'inherit', fontSize: 'inherit' }}>{cleanReply(msg.content)}</pre>
+            : <ReactMarkdown remarkPlugins={remarkPlugins} components={mdComponents}>{cleanReply(msg.content)}</ReactMarkdown>
+          }
+        </div>
+        {msg.status === 'error' && <span className="msg-error">{sendFailed}</span>}
+      </div>
+    );
+  }
+  // User message
+  return (
+    <div className="msg user">
+      <div className="msg-bubble">
+        {msg.images && msg.images.length > 0 && (
+          <div className="msg-images">
+            {msg.images.map((img: string, i: number) => (
+              <img key={i} src={img} alt="" className="msg-image" />
+            ))}
+          </div>
+        )}
+        {msg.content}
+      </div>
+      {msg.status === 'error' && <span className="msg-error">{sendFailed}</span>}
+    </div>
+  );
+});
+
 function ChatPanel() {
-  const { messages, sendMessage, activeInstance: getActiveInstance, clearChat, interruptChat, toggleInstance, toggleFeature, switchLLM: storeSetLLM, setIMChannel, llmConfigs, fetchLLMs, attachedPort, detachInstance, replayMode, setReplayMode, replaySessions, replaySteps, replayIndex, fetchReplaySessions, loadReplaySession, setReplayIndex } = useStore();
+  // Use individual selectors to avoid re-rendering on unrelated store changes
+  const messages = useStore(s => s.messages);
+  const sendMessage = useStore(s => s.sendMessage);
+  const getActiveInstance = useStore(s => s.activeInstance);
+  const clearChat = useStore(s => s.clearChat);
+  const interruptChat = useStore(s => s.interruptChat);
+  const toggleInstance = useStore(s => s.toggleInstance);
+  const toggleFeature = useStore(s => s.toggleFeature);
+  const storeSetLLM = useStore(s => s.switchLLM);
+  const setIMChannel = useStore(s => s.setIMChannel);
+  const llmConfigs = useStore(s => s.llmConfigs);
+  const fetchLLMs = useStore(s => s.fetchLLMs);
+  const attachedPort = useStore(s => s.attachedPort);
+  const detachInstance = useStore(s => s.detachInstance);
+  const replayMode = useStore(s => s.replayMode);
+  const setReplayMode = useStore(s => s.setReplayMode);
+  const replaySessions = useStore(s => s.replaySessions);
+  const replaySteps = useStore(s => s.replaySteps);
+  const replayIndex = useStore(s => s.replayIndex);
+  const fetchReplaySessions = useStore(s => s.fetchReplaySessions);
+  const loadReplaySession = useStore(s => s.loadReplaySession);
+  const setReplayIndex = useStore(s => s.setReplayIndex);
+
   const { t, tf } = useI18n();
   const activeInstance = getActiveInstance();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const inputValueRef = useRef('');
-  const [inputForRender, setInputForRender] = useState(''); // only used for send button disabled state
-  const setInput = (val: string) => { inputValueRef.current = val; if (inputRef.current) inputRef.current.value = val; setInputForRender(val); };
+  const setInput = (val: string) => { inputValueRef.current = val; if (inputRef.current) inputRef.current.value = val; };
   const getInput = () => inputValueRef.current;
   const [pastedImages, setPastedImages] = useState<string[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<{ name: string; type: string; content: string }[]>([]);
@@ -191,14 +281,14 @@ function ChatPanel() {
   };
 
   // Toggle turn expansion
-  const toggleTurn = (key: string) => {
+  const toggleTurn = useCallback((key: string) => {
     setExpandedTurns(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
-  };
+  }, []);
 
   const currentLLM = activeInstance ? llmConfigs.find(c => c.index === activeInstance.llm_no) : null;
 
@@ -337,70 +427,16 @@ function ChatPanel() {
                   </button>
                 </div>
               )}
-              {visibleMessages.map((msg, idx) => {
-          // For agent messages: apply cleanReply and turn folding
-          if (msg.role === 'agent') {
-            const turns = foldTurns(msg.content);
-            if (turns && turns.length > 1) {
-              // Multi-turn message: render with fold/unfold
-              return (
-                <div key={startIdx + idx} className="msg agent">
-                  <div className="msg-bubble msg-folded-container">
-                    {turns.map((turn, ti) => {
-                      const turnKey = `${startIdx + idx}-${ti}`;
-                      const isExpanded = turn.isLast || expandedTurns.has(turnKey);
-                      return (
-                        <div key={ti} className={`turn-block ${isExpanded ? 'expanded' : 'collapsed'}`}>
-                          {!turn.isLast && (
-                            <div className="turn-header" onClick={() => toggleTurn(turnKey)}>
-                              <span className="turn-chevron">{isExpanded ? '▾' : '▸'}</span>
-                              <span className="turn-label">Turn {turn.turnNumber}</span>
-                              {!isExpanded && <span className="turn-summary">{turn.summary}</span>}
-                            </div>
-                          )}
-                          {isExpanded && (
-                            <div className="turn-content">
-                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: ({ className, children }) => <CodeBlock className={className}>{children}</CodeBlock> }}>{turn.content}</ReactMarkdown>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {msg.status === 'error' && <span className="msg-error">{t.sendFailed}</span>}
-                </div>
-              );
-            }
-            // Single-turn agent message: just clean
-            return (
-              <div key={idx} className="msg agent">
-                <div className="msg-bubble">
-                  {msg.status === 'streaming'
-                    ? <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, fontFamily: 'inherit', fontSize: 'inherit' }}>{cleanReply(msg.content)}</pre>
-                    : <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: ({ className, children }) => <CodeBlock className={className}>{children}</CodeBlock> }}>{cleanReply(msg.content)}</ReactMarkdown>
-                  }
-                </div>
-                {msg.status === 'error' && <span className="msg-error">{t.sendFailed}</span>}
-              </div>
-            );
-          }
-          // User message
-          return (
-            <div key={idx} className="msg user">
-              <div className="msg-bubble">
-                {msg.images && msg.images.length > 0 && (
-                  <div className="msg-images">
-                    {msg.images.map((img: string, i: number) => (
-                      <img key={i} src={img} alt="" className="msg-image" />
-                    ))}
-                  </div>
-                )}
-                {msg.content}
-              </div>
-              {msg.status === 'error' && <span className="msg-error">{t.sendFailed}</span>}
-            </div>
-          );
-        })}
+              {visibleMessages.map((msg, idx) => (
+                <MessageItem
+                  key={startIdx + idx}
+                  msg={msg}
+                  idx={startIdx + idx}
+                  expandedTurns={expandedTurns}
+                  toggleTurn={toggleTurn}
+                  sendFailed={t.sendFailed}
+                />
+              ))}
             </>
           );
         })()}
